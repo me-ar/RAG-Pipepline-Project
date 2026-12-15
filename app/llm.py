@@ -1,36 +1,27 @@
-"""
-Choose your LLM backend. Two free options:
+"""Choose the LLM backend with LLM_BACKEND in .env.
 
-Option A - Groq (fast, hosted, free tier, no local GPU needed):
-    1. Sign up at https://console.groq.com
-    2. export GROQ_API_KEY=your_key   (or put it in .env)
-
-Option B - Ollama (fully local, no API key, needs the Ollama app running):
-    1. Install Ollama: https://ollama.com
-    2. Run: ollama pull llama3
-
-Set LLM_BACKEND=groq or LLM_BACKEND=ollama in your .env file to switch.
+groq (default): hosted. Needs GROQ_API_KEY from https://console.groq.com
+ollama:         local, no key. Install https://ollama.com and run `ollama pull llama3`
 """
 
 import os
+
 from dotenv import load_dotenv
 
 load_dotenv()
 
-LLM_BACKEND = os.getenv("LLM_BACKEND", "groq")
-
 
 def get_llm():
-    if LLM_BACKEND == "ollama":
-        from langchain_community.llms import Ollama
-        return Ollama(model="llama3")
+    backend = os.getenv("LLM_BACKEND", "groq")
+    if backend == "ollama":
+        from langchain_ollama import ChatOllama
 
-    # default: groq
-    from langchain_groq import ChatGroq
-    api_key = os.getenv("GROQ_API_KEY")
-    if not api_key:
-        raise RuntimeError(
-            "GROQ_API_KEY not set. Add it to your .env file, or set "
-            "LLM_BACKEND=ollama in .env to run fully local instead."
-        )
-    return ChatGroq(model="openai/gpt-oss-20b", temperature=0, groq_api_key=api_key)
+        return ChatOllama(model=os.getenv("OLLAMA_MODEL", "llama3"), temperature=0)
+    if backend == "groq":
+        api_key = os.getenv("GROQ_API_KEY")
+        if not api_key:
+            raise RuntimeError("GROQ_API_KEY is not set. Add it to .env, or set LLM_BACKEND=ollama.")
+        from langchain_groq import ChatGroq
+
+        return ChatGroq(model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"), temperature=0, api_key=api_key)
+    raise RuntimeError(f"Unknown LLM_BACKEND {backend!r}. Use 'groq' or 'ollama'.")
