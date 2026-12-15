@@ -1,44 +1,44 @@
+from functools import lru_cache
+
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from app.retriever import get_chain
 from app.llm import get_llm
+from app.retriever import RagChain, get_chain
 
-app = FastAPI(title="RegQueryBot", description="Regulatory Document Q&A API")
-
-_llm = None
-_chain = None
+app = FastAPI(title="RegQueryBot", description="Regulatory document Q&A API")
 
 
-def get_chain_lazy():
-    """Build the chain on first use so the API can start even before docs are ingested."""
-    global _llm, _chain
-    if _chain is None:
-        _llm = get_llm()
-        _chain = get_chain(_llm)
-    return _chain
+@lru_cache(maxsize=1)
+def load_chain() -> RagChain:
+    """Built on first use, so the API can start before any documents are ingested."""
+    return get_chain(get_llm())
 
 
 class Query(BaseModel):
-    question: str
+    question: str = Field(min_length=1, max_length=2000)
 
 
-@app.post("/query")
-def query_docs(q: Query):
+class Source(BaseModel):
+    source: str
+    page: int | None = None
+
+
+class Answer(BaseModel):
+    answer: str
+    sources: list[Source]
+
+
+@app.post("/query", response_model=Answer)
+def query_docs(q: Query) -> Answer:
     try:
-        chain = get_chain_lazy()
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-    result = chain.invoke({"query": q.question})
-    sources = sorted({
-        doc.metadata.get("source", "unknown")
-        for doc in result["source_documents"]
-    })
-    return {
-        "answer": result["result"],
-        "sources": sources,
-    }
+        chain = load_chain()
+    except RuntimeError as e:  # missing API key or wrong backend name
+        raise HTTPException(status_code=503, detail=str(e)) from e
+    result = chain.invoke(q.question)
+    found = {(d.metadata.get("source", "unknown"), d.metadata.get("page")) for d in result["documents"]}
+    sources = [Source(source=s, page=p) for s, p in sorted(found, key=lambda x: (x[0], x[1] or 0))]
+    return Answer(answer=result["answer"], sources=sources)
 
 
 @app.get("/health")
